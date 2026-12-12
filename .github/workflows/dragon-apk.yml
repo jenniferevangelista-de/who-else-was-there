@@ -1,0 +1,40 @@
+name: dragon-apk
+# Builds Jenni's personal Breath Dragon Android app with the Presage key from this repo's secret,
+# so her phone never asks for it. The APK holds the key: it is kept 1 day and never published.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: jenniferevangelista-de/breath-dragon
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Page for the app
+        run: |
+          npm install --no-audit --no-fund --ignore-scripts esbuild@0.25.12 @fontsource/alfa-slab-one @fontsource/atkinson-hyperlegible
+          node node_modules/esbuild/install.js
+          node scripts/build.js --mobile
+      - name: APK with the key
+        working-directory: android
+        env:
+          PRESAGE_API_KEY: ${{ secrets.PRESAGE_API_KEY }}
+        run: |
+          test -n "$PRESAGE_API_KEY" || { echo "The PRESAGE_API_KEY secret is missing"; exit 1; }
+          ./gradlew assembleRelease --no-daemon
+          mv app/build/outputs/apk/release/app-release.apk ../dragao-do-folego.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dragao-do-folego-apk
+          path: dragao-do-folego.apk
+          retention-days: 1
+          compression-level: 0

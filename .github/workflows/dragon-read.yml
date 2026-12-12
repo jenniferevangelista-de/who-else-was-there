@@ -42,7 +42,7 @@ jobs:
           node -e "
             const s=require('./sessions/recorded.json'); const f=s.frames||[];
             const has=k=>f.filter(x=>x.frame&&x.frame[k]!==undefined).length;
-            console.log('frames',f.length,'errors',JSON.stringify(s.errors||[]));
+            console.log('frames',f.length,'errors',JSON.stringify(s.errors||[]),'status',JSON.stringify(s.status||{}));
             for (const k of ['breathRate','breathTrace','pulse','pulseWave','hrv','blink','talking','expression','landmarks','eda']) console.log(k, has(k));"
       - uses: actions/upload-artifact@v4
         with:

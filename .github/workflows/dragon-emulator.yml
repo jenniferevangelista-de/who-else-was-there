@@ -43,7 +43,7 @@ jobs:
           if sudo modprobe v4l2loopback devices=1 video_nr=0 card_label=FaceCam exclusive_caps=1; then
             sudo chmod 666 /dev/video0
             nohup ffmpeg -nostdin -re -stream_loop -1 -i video/revoy_cc_by.mp4 \
-              -vf "crop=540:540:0:60,transpose=0,scale=400:400,pad=640:480:0:40:color=0x707070" \
+              -vf "crop=540:640:0:40,transpose=0,scale=-2:480,pad=640:480:0:0:color=0x707070" \
               -pix_fmt yuyv422 -f v4l2 /dev/video0 > ffmpeg.log 2>&1 &
             sleep 5
             CAM=webcam0

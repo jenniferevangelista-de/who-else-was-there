@@ -43,8 +43,8 @@ jobs:
           if sudo modprobe v4l2loopback devices=1 video_nr=0 card_label=FaceCam exclusive_caps=1; then
             sudo chmod 666 /dev/video0
             nohup ffmpeg -nostdin -re -stream_loop -1 -i video/revoy_cc_by.mp4 \
-              -vf "scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2,format=yuv420p" \
-              -f v4l2 /dev/video0 > ffmpeg.log 2>&1 &
+              -vf "scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2" \
+              -pix_fmt yuyv422 -f v4l2 /dev/video0 > ffmpeg.log 2>&1 &
             sleep 5
             CAM=webcam0
           fi
@@ -111,7 +111,7 @@ jobs:
 
   iphone-web:
     # the web version on an iPhone-sized WebKit (Safari's engine): menu, recorded flight beside its video, touch flight
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/setup-node@v4
@@ -121,7 +121,7 @@ jobs:
         run: |
           npm init -y >/dev/null
           npm install --no-audit --no-fund playwright@1.57.0
-          npx playwright install --with-deps webkit
+          npx playwright install webkit
       - name: Play on an iPhone
         run: |
           mkdir -p out
@@ -153,6 +153,19 @@ jobs:
           })();
           JS
           node t.cjs
+      - name: Real Mobile Safari in the iOS Simulator
+        continue-on-error: true
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          sleep 10
+          xcrun simctl openurl "$UDID" "https://jenniferevangelista-de.github.io/breath-dragon/"
+          sleep 15; xcrun simctl io "$UDID" screenshot out/ios-safari-menu.png
+          xcrun simctl openurl "$UDID" "https://jenniferevangelista-de.github.io/breath-dragon/?autoplay=battle-replay"
+          sleep 20; xcrun simctl io "$UDID" screenshot out/ios-safari-replay.png
+          xcrun simctl openurl "$UDID" "https://jenniferevangelista-de.github.io/breath-dragon/?autoplay=zen-touch"
+          sleep 15; xcrun simctl io "$UDID" screenshot out/ios-safari-touch.png
+          xcrun simctl list devices | grep Booted >> out/notes.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

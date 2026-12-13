@@ -1,0 +1,161 @@
+name: dragon-emulator
+# Tests the Breath Dragon Android app end to end on an Android emulator: the personal build (Presage key
+# from this repo's secret) is installed, a flight starts with the camera, and a CC BY face video is fed to
+# the emulator's front camera through a virtual webcam. Uploads screenshots, a screen recording and the
+# app's log lines (long tokens masked). The APK itself is never uploaded.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: jenniferevangelista-de/breath-dragon
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Page for the app
+        run: |
+          npm install --no-audit --no-fund --ignore-scripts esbuild@0.25.12 @fontsource/alfa-slab-one @fontsource/atkinson-hyperlegible
+          node node_modules/esbuild/install.js
+          node scripts/build.js --mobile
+      - name: APK with the key
+        working-directory: android
+        env:
+          PRESAGE_API_KEY: ${{ secrets.PRESAGE_API_KEY }}
+        run: |
+          test -n "$PRESAGE_API_KEY" || { echo "The PRESAGE_API_KEY secret is missing"; exit 1; }
+          ./gradlew assembleRelease --no-daemon -q
+          mv app/build/outputs/apk/release/app-release.apk ../dragao.apk
+      - name: Virtual webcam playing a real face (CC BY 4.0 clip)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg v4l2loopback-dkms "linux-headers-$(uname -r)" || true
+          CAM=emulated
+          if sudo modprobe v4l2loopback devices=1 video_nr=0 card_label=FaceCam exclusive_caps=1; then
+            sudo chmod 666 /dev/video0
+            nohup ffmpeg -nostdin -re -stream_loop -1 -i video/revoy_cc_by.mp4 \
+              -vf "scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2,format=yuv420p" \
+              -f v4l2 /dev/video0 > ffmpeg.log 2>&1 &
+            sleep 5
+            CAM=webcam0
+          fi
+          ls -la /dev/video* || true
+          "$ANDROID_HOME/emulator/emulator" -webcam-list || true
+          echo "CAM=$CAM" >> "$GITHUB_ENV"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test script
+        run: |
+          mkdir -p out
+          cat > emu.sh <<'SH'
+          set -x
+          P=dev.jennifer.breathdragon
+          adb install -r dragao.apk
+          adb shell pm grant $P android.permission.CAMERA
+          adb shell settings put system accelerometer_rotation 0
+          adb shell settings put system user_rotation 1
+          adb logcat -c
+          snap() { adb exec-out screencap -p > "out/$1.png"; }
+          run() {   # $1 = autoplay value, $2 = seconds
+            adb shell am force-stop $P
+            adb shell screenrecord --time-limit "$2" --size 1280x720 "/sdcard/$1.mp4" &
+            REC=$!
+            adb shell am start -n $P/.MainActivity --es autoplay "$1"
+            for s in 3 7 12 20 35 55 80 110; do
+              [ "$s" -lt "$2" ] || break
+              sleep $(( s - ${LAST:-0} )); LAST=$s; snap "$1-$s"
+            done
+            LAST=0
+            wait $REC
+            adb pull "/sdcard/$1.mp4" "out/$1.mp4"
+          }
+          run battle-camera 115
+          run zen-camera 70
+          run battle-replay 25
+          adb logcat -d -v time > all.txt
+          grep -E "Dragon|SmartSpectra|Presage|presage|AndroidRuntime|FATAL|CameraService|Camera2" all.txt > out/logcat.txt
+          sed -i -E 's/[A-Za-z0-9_-]{32,}/<masked>/g' out/logcat.txt
+          grep -c "" all.txt
+          SH
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-front ${{ env.CAM }} -camera-back emulated
+          script: bash emu.sh
+      - name: Notes
+        if: always()
+        run: |
+          echo "camera: $CAM" > out/notes.txt
+          tail -5 ffmpeg.log >> out/notes.txt 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dragon-emulator-run
+          path: out/
+          retention-days: 5
+
+  iphone-web:
+    # the web version on an iPhone-sized WebKit (Safari's engine): menu, recorded flight beside its video, touch flight
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: WebKit
+        run: |
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps webkit
+      - name: Play on an iPhone
+        run: |
+          mkdir -p out
+          cat > t.cjs <<'JS'
+          const { webkit, devices } = require('playwright');
+          (async () => {
+            const b = await webkit.launch(); const errs = []; const notes = [];
+            for (const [tag, dev] of [['iphone-landscape', devices['iPhone 14 landscape']], ['iphone-portrait', devices['iPhone 14']]]) {
+              const ctx = await b.newContext({ ...dev, locale: 'pt-BR' }); const p = await ctx.newPage();
+              p.on('pageerror', (e) => errs.push(tag + ' ' + e.message));
+              p.on('console', (m) => m.type() === 'error' && errs.push(tag + ' console ' + m.text()));
+              await p.goto('https://jenniferevangelista-de.github.io/breath-dragon/'); await p.waitForTimeout(1500);
+              await p.screenshot({ path: `out/${tag}-menu.png` });
+              await p.tap('.mode[data-mode="battle"] [data-src="replay"]'); await p.waitForTimeout(12000);
+              await p.screenshot({ path: `out/${tag}-replay.png` });
+              notes.push(tag + ' ' + JSON.stringify(await p.evaluate(() => ({ pip: !document.querySelector('#pip').hidden, videoTime: document.querySelector('#pipv').currentTime, src: document.querySelector('#pipv').currentSrc, used: window.__dragonState?.c.used, score: window.__dragonState?.g.score }))));
+              await p.goto('https://jenniferevangelista-de.github.io/breath-dragon/?k=2'); await p.waitForTimeout(1200);
+              await p.tap('.mode[data-mode="battle"] [data-src="touch"]'); await p.waitForTimeout(1500);
+              const box = await p.evaluate(() => [innerWidth, innerHeight]);
+              for (let i = 0; i < 6; i++) { await p.touchscreen.tap(box[0] * 0.8, box[1] * 0.4); await p.waitForTimeout(400); }
+              await p.waitForTimeout(2000);
+              await p.screenshot({ path: `out/${tag}-touch.png` });
+              notes.push(tag + ' touch ' + JSON.stringify(await p.evaluate(() => ({ fire: window.__dragonState?.c.fire, score: window.__dragonState?.g.score }))));
+              await ctx.close();
+            }
+            require('fs').writeFileSync('out/notes.txt', notes.join('\n') + '\nerrors ' + JSON.stringify(errs) + '\n');
+            console.log(notes.join('\n'), errs);
+            await b.close();
+          })();
+          JS
+          node t.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dragon-iphone-web
+          path: out/
+          retention-days: 5

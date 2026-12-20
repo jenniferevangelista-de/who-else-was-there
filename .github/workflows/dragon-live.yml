@@ -23,7 +23,7 @@ jobs:
           npm ci --no-audit --no-fund
           npx -y playwright@1 install --with-deps chromium
           npm install --no-save --no-audit --no-fund playwright@1
-          sudo apt-get install -y -q ffmpeg
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg libvulkan1 mesa-vulkan-drivers
       - name: Build the page
         run: node scripts/build.js --web
       - name: Fake camera (CC BY 4.0 clip)

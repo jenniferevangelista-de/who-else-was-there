@@ -1,0 +1,52 @@
+name: dragon-live
+# Proves Breath Dragon's browser camera play end to end with the real Presage key (this repo's secret):
+# the live server runs the Presage Node SDK, a real Chromium opens the page with a fake camera playing a
+# CC BY face video, and the test passes only when breathing and pulse come back from Presage and steer
+# the game. Uploads the result (numbers + one screenshot). The key never leaves the server process.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: jenniferevangelista-de/breath-dragon
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        run: |
+          npm ci --no-audit --no-fund
+          npx -y playwright@1 install --with-deps chromium
+          npm install --no-save --no-audit --no-fund playwright@1
+          sudo apt-get install -y -q ffmpeg
+      - name: Build the page
+        run: node scripts/build.js --web
+      - name: Fake camera (CC BY 4.0 clip)
+        run: ffmpeg -v error -y -stream_loop 2 -i video/revoy_cc_by.mp4 -t 90 -vf "scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2,fps=30" -pix_fmt yuv420p cam.y4m
+      - name: Live server with the key
+        env:
+          PRESAGE_API_KEY: ${{ secrets.PRESAGE_API_KEY }}
+        run: |
+          test -n "$PRESAGE_API_KEY" || { echo "PRESAGE_API_KEY secret missing"; exit 1; }
+          nohup node server/live.mjs > server.log 2>&1 &
+          sleep 3; curl -s localhost:7860/health
+      - name: Fly with the fake camera
+        run: |
+          mkdir -p out
+          node tests/e2e/live-camera.cjs http://localhost:7860/ cam.y4m 80 out/live.json
+      - name: Server log (no frames, no key)
+        if: always()
+        run: grep -v -i "key" server.log | tail -80 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dragon-live
+          path: |
+            out/
+            out/live.json.png
+          retention-days: 7

@@ -27,7 +27,7 @@ jobs:
       - name: Build the page
         run: node scripts/build.js --web
       - name: Fake camera (CC BY 4.0 clip)
-        run: ffmpeg -v error -y -stream_loop 2 -i video/revoy_cc_by.mp4 -t 90 -vf "scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2,fps=30" -pix_fmt yuv420p cam.y4m
+        run: ffmpeg -v error -y -stream_loop 3 -i video/revoy_cc_by.mp4 -t 130 -vf "fps=30" -pix_fmt yuv420p cam.y4m
       - name: Live server with the key
         env:
           PRESAGE_API_KEY: ${{ secrets.PRESAGE_API_KEY }}
@@ -38,7 +38,7 @@ jobs:
       - name: Fly with the fake camera
         run: |
           mkdir -p out
-          node tests/e2e/live-camera.cjs http://localhost:7860/ cam.y4m 80 out/live.json
+          node tests/e2e/live-camera.cjs http://localhost:7860/ cam.y4m 115 out/live.json zen
       - name: Server log (no frames, no key)
         if: always()
         run: grep -v -i "key" server.log | tail -80 || true

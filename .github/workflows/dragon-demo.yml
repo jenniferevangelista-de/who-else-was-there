@@ -1,0 +1,51 @@
+name: dragon-demo
+# A one-hour test session of Breath Dragon's browser camera for the author: the live server runs with the
+# Presage key from this repo's secret behind a temporary https link (Cloudflare quick tunnel), so the camera
+# can be tried from a phone's browser. The link is saved as a tiny artifact. Not a hosting service: it stops
+# by itself after the chosen minutes.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "How long the test link stays up (max 90)"
+        default: "60"
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: jenniferevangelista-de/breath-dragon
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install and build
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libvulkan1 mesa-vulkan-drivers
+          npm ci --no-audit --no-fund
+          node scripts/build.js --web
+          curl -sL -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x cloudflared
+      - name: Live server and https link
+        env:
+          PRESAGE_API_KEY: ${{ secrets.PRESAGE_API_KEY }}
+        run: |
+          test -n "$PRESAGE_API_KEY" || { echo "PRESAGE_API_KEY secret missing"; exit 1; }
+          MAX_FLIGHTS=2 nohup node server/live.mjs > server.log 2>&1 &
+          nohup ./cloudflared tunnel --no-autoupdate --url http://localhost:7860 > tunnel.log 2>&1 &
+          for i in $(seq 1 60); do URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' tunnel.log | head -1); [ -n "$URL" ] && break; sleep 2; done
+          mkdir -p link && echo "$URL" > link/url.txt && cat link/url.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dragon-demo-link
+          path: link/url.txt
+          retention-days: 1
+      - name: Keep the link up
+        run: |
+          M=${{ inputs.minutes }}; [ "$M" -gt 90 ] && M=90
+          for i in $(seq 1 $((M*2))); do sleep 30; grep -E "flight|reader:" server.log | tail -2; done
+      - name: Server log (counts only)
+        if: always()
+        run: grep -E "flight|reader" server.log | tail -60 || true
